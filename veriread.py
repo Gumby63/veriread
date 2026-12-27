@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """veriread - verified excerpt reader. See README.md.
 
-Exit codes: 0 found, 2 marker not found, 3 refused by safety wall, 4 fetch/extraction error.
+Exit codes: 0 found, 2 marker not found, 3 refused by safety wall, 4 fetch/extraction error,
+5 REFERENCE STALE (check not run: the reference itself is outside its review window).
 """
 import argparse
 import csv
@@ -610,27 +611,103 @@ def run(url, marker, window, ignore_case, absent=None):
     return 0, out
 
 
-def check(url, marker, window, ignore_case, absent=None):
-    """Returns (exit_code, output_dict_or_None, error_text)."""
+# ---------------------------------------------------------------- reference freshness (v4)
+def _blank_ref(confirmed=None, window_days=None):
+    return {"confirmed": confirmed or "", "window_days": window_days,
+            "age_days": None, "stale": False, "reason": ""}
+
+
+def _parse_ref_time(s):
+    """Parse an ISO date (YYYY-MM-DD) or datetime into an aware UTC datetime."""
+    s = s.strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return datetime.datetime.strptime(s, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        raise FetchError("unparseable --ref-confirmed value: %r (want YYYY-MM-DD or ISO 8601)" % s)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt
+
+
+def eval_reference(ref_confirmed, ref_window_days):
+    """Judge the reference (the marker/claim being scored) BEFORE any read happens.
+
+    The reference is the yardstick the caller brought; it can itself be stale.
+    Returns a dict: confirmed (str, as given), window_days (float|None),
+    age_days (float|None), stale (bool), reason (str). With neither input the
+    reference carries no freshness discipline and is never stale (v1-v3 behavior).
+    A window with no confirmation, or an age beyond the window, is REFERENCE STALE.
+    """
+    info = _blank_ref(ref_confirmed, ref_window_days)
+    if ref_window_days is not None and ref_window_days < 0:
+        raise FetchError("--ref-window-days must be >= 0")
+    if ref_confirmed is None and ref_window_days is None:
+        return info
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if ref_confirmed is not None:
+        ct = _parse_ref_time(ref_confirmed)
+        if ct > now:
+            raise FetchError("--ref-confirmed is in the future: %s" % ref_confirmed)
+        info["age_days"] = (now - ct).total_seconds() / 86400.0
+    if ref_window_days is not None:
+        if ref_confirmed is None:
+            info["stale"] = True
+            info["reason"] = ("reference never confirmed; nothing inside its %g-day review window"
+                              % ref_window_days)
+        elif info["age_days"] > ref_window_days:
+            info["stale"] = True
+            info["reason"] = ("reference age %.1f days exceeds its %g-day review window"
+                              % (info["age_days"], ref_window_days))
+    return info
+
+
+def check(url, marker, window, ignore_case, absent=None, ref_confirmed=None, ref_window_days=None):
+    """Returns (exit_code, output_dict_or_None, error_text, ref_info)."""
+    ref = _blank_ref(ref_confirmed, ref_window_days)
     try:
         if window < 0:
             raise FetchError("--window must be >= 0")
         if absent is not None and not normalize(absent):
             raise FetchError("empty absent marker")
+        ref = eval_reference(ref_confirmed, ref_window_days)
+        if ref["stale"]:
+            # REFERENCE STALE: the check is NOT run. No fetch happens, so this
+            # state can never be mistaken for a pass, a fail, or a read error.
+            out = {
+                "url": url,
+                "marker": marker,
+                "checked": False,
+                "verdict": "REFERENCE STALE",
+                "reason": ref["reason"],
+                "ref_confirmed": ref["confirmed"] or None,
+                "ref_window_days": ref["window_days"],
+                "ref_age_days": (round(ref["age_days"], 1) if ref["age_days"] is not None else None),
+            }
+            return 5, out, "", ref
         code, out = run(url, marker, window, ignore_case, absent)
-        return code, out, ""
+        if out is not None and (ref_confirmed is not None or ref_window_days is not None):
+            out["ref_confirmed"] = ref["confirmed"] or None
+            out["ref_window_days"] = ref["window_days"]
+            out["ref_age_days"] = (round(ref["age_days"], 1) if ref["age_days"] is not None else None)
+        return code, out, "", ref
     except Refused as e:
-        return 3, None, "refused: %s" % e
+        return 3, None, "refused: %s" % e, ref
     except FetchError as e:
-        return 4, None, "error: %s" % e
+        return 4, None, "error: %s" % e, ref
     except Exception as e:  # never let an unexpected failure look like success
-        return 4, None, "error: unexpected %s: %s" % (type(e).__name__, e)
+        return 4, None, "error: unexpected %s: %s" % (type(e).__name__, e), ref
 
 
 # ---------------------------------------------------------------- logging
 LOG_COLUMNS = ["timestamp", "label", "url", "marker", "exit_code",
-               "full_text_est_tokens", "excerpt_est_tokens", "absent_marker"]
-OLD_LOG_HEADER = ",".join(LOG_COLUMNS[:-1])
+               "full_text_est_tokens", "excerpt_est_tokens", "absent_marker",
+               "ref_confirmed", "ref_window_days", "ref_age_days"]
+OLD_LOG_HEADERS = {
+    ",".join(LOG_COLUMNS[:7]),  # v2 header (before absent_marker)
+    ",".join(LOG_COLUMNS[:8]),  # v3 header (before the v4 reference columns)
+}
 
 
 def log_path():
@@ -638,18 +715,24 @@ def log_path():
                                                            "trial-log.csv")
 
 
-def log_row(label, url, marker, code, out, absent=None):
+def log_row(label, url, marker, code, out, absent=None, ref=None):
     """Append one CSV line. Failures go to stderr only; never affect exit code or stdout."""
     try:
         ft = out.get("full_text_est_tokens", "") if out else ""
         et = out.get("excerpt_est_tokens", "") if out else ""
+        ref = ref or {}
+        rc = ref.get("confirmed", "") or ""
+        rw = ref.get("window_days")
+        rw = ("%g" % rw) if rw is not None else ""
+        ra = ref.get("age_days")
+        ra = ("%.1f" % ra) if ra is not None else ""
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         path = log_path()
         new = not os.path.exists(path) or os.path.getsize(path) == 0
-        if not new:  # upgrade a pre-v3 header in place; old rows simply lack the new final column
+        if not new:  # upgrade a pre-v4 header in place; old rows simply lack the new final columns
             with open(path, newline="", encoding="utf-8") as f:
                 lines = f.read().split("\n", 1)
-            if lines[0].rstrip("\r") == OLD_LOG_HEADER:
+            if lines[0].rstrip("\r") in OLD_LOG_HEADERS:
                 rest = lines[1] if len(lines) > 1 else ""
                 with open(path, "w", newline="", encoding="utf-8") as f:
                     f.write(",".join(LOG_COLUMNS) + "\r\n" + rest)
@@ -657,7 +740,8 @@ def log_row(label, url, marker, code, out, absent=None):
             w = csv.writer(f)
             if new:
                 w.writerow(LOG_COLUMNS)
-            w.writerow([ts, label, url, marker, code, ft, et, absent if absent is not None else ""])
+            w.writerow([ts, label, url, marker, code, ft, et, absent if absent is not None else "",
+                        rc, rw, ra])
     except Exception as e:
         print("warning: trial-log write failed: %s" % e, file=sys.stderr)
 
@@ -672,23 +756,38 @@ def run_claims(path, window, ignore_case, label):
         return 4
     if rows and rows[0][0].strip().lower() == "url":
         rows = rows[1:]
-    p = f = e = 0
+    p = f = e = s = 0
     for r in rows:
         url = r[0].strip()
         marker = r[1] if len(r) > 1 else ""
         note = r[2].strip() if len(r) > 2 else ""
         absent = r[3] if len(r) > 3 and r[3].strip() else None
+        ref_confirmed = r[4].strip() if len(r) > 4 and r[4].strip() else None
+        ref_window = None
+        bad_window = False
+        if len(r) > 5 and r[5].strip():
+            try:
+                ref_window = float(r[5].strip())
+            except ValueError:
+                bad_window = True
         if len(r) < 2 or not marker.strip():
-            code, out, err = 4, None, "error: claim row needs url and marker"
+            code, out, err, ref = 4, None, "error: claim row needs url and marker", _blank_ref()
+        elif bad_window:
+            code, out, err, ref = (4, None, "error: bad ref_window_days value: %r" % r[5].strip(),
+                                   _blank_ref())
         else:
-            code, out, err = check(url, marker, window, ignore_case, absent)
-        log_row(label, url, marker, code, out, absent)
+            code, out, err, ref = check(url, marker, window, ignore_case, absent,
+                                        ref_confirmed, ref_window)
+        log_row(label, url, marker, code, out, absent, ref)
         if code == 0:
             verdict = "PASS"
             p += 1
         elif code == 2:
             verdict = "FAIL"
             f += 1
+        elif code == 5:  # REFERENCE STALE: check not run, never a PASS or a FAIL
+            verdict = "STALE"
+            s += 1
         else:  # 3 or 4: could not read it, never reported as FAIL
             verdict = "ERROR"
             e += 1
@@ -697,10 +796,15 @@ def run_claims(path, window, ignore_case, label):
             extra += " [%s]" % err
         elif verdict == "FAIL":
             extra += " " + ((out or {}).get("fail_reason") or "marker_absent")
+        elif verdict == "STALE":
+            extra += " " + ((out or {}).get("reason") or "reference stale")
         print("%-5s  %s  %s  %s" % (verdict, url, marker, extra.strip()))
-    n = p + f + e
-    print("CLAIMS: %d pass, %d fail, %d error of %d" % (p, f, e, n))
-    return 4 if e else (2 if f else 0)
+    n = p + f + e + s
+    summary = "CLAIMS: %d pass, %d fail, %d error" % (p, f, e)
+    if s:
+        summary += ", %d stale" % s
+    print(summary + " of %d" % n)
+    return 4 if e else (5 if s else (2 if f else 0))
 
 
 def main(argv=None):
@@ -713,6 +817,11 @@ def main(argv=None):
     ap.add_argument("--claims", metavar="CLAIMS_CSV")
     ap.add_argument("--absent", default=None, metavar="MARKER",
                     help="second marker that must NOT be on the page")
+    ap.add_argument("--ref-confirmed", default=None, metavar="ISO_DATE",
+                    help="when the reference (the marker/claim) was last confirmed against reality")
+    ap.add_argument("--ref-window-days", type=float, default=None, metavar="N",
+                    help="reference review window in days; a reference older than this is "
+                         "REFERENCE STALE (exit 5, check not run)")
     a = ap.parse_args(argv)
     label = a.label or os.environ.get("VERIREAD_LABEL") or "manual"
     try:
@@ -720,13 +829,16 @@ def main(argv=None):
     except Exception:
         pass
     if a.claims:
-        if a.url or a.marker or a.absent is not None:
-            ap.error("--claims cannot be combined with <url> <marker> or --absent (use the absent column)")
+        if a.url or a.marker or a.absent is not None or a.ref_confirmed is not None \
+                or a.ref_window_days is not None:
+            ap.error("--claims cannot be combined with <url> <marker>, --absent or --ref-* "
+                     "(use the claims-file columns)")
         return run_claims(a.claims, a.window, a.ignore_case, label)
     if a.url is None or a.marker is None:
         ap.error("url and marker are required (or use --claims)")
-    code, out, err = check(a.url, a.marker, a.window, a.ignore_case, a.absent)
-    log_row(label, a.url, a.marker, code, out, a.absent)
+    code, out, err, ref = check(a.url, a.marker, a.window, a.ignore_case, a.absent,
+                                a.ref_confirmed, a.ref_window_days)
+    log_row(label, a.url, a.marker, code, out, a.absent, ref)
     if err:
         print(err, file=sys.stderr)
         return code

@@ -183,3 +183,48 @@ python veriread.py --claims <claims.csv> [--label <text>]
   (4 if any ERROR, else 2 if any FAIL, else 0). `--absent` cannot be combined
   with `--claims`.
 - Bench: `bench.py --v3`.
+
+## v4 additions: REFERENCE STALE and reference-age logging (adopted 2026-12-27)
+
+Proposed by mu on the Muselings veriread thread (post 10121) and adopted the
+same day (reply 10242): excerpt-or-fail proves the page matches the marker the
+caller brought; it says nothing about whether that reference is still the
+right one. A pass against a reference nobody has re-confirmed inside its
+review window borrows confidence it did not earn. Two additions close that gap.
+
+### D. Reference freshness (REFERENCE STALE)
+
+- Optional inputs name the reference's provenance: `--ref-confirmed <ISO date
+  or datetime>` (when the reference, i.e. the marker/claim being scored, was
+  last confirmed against reality) and `--ref-window-days <N>` (its review
+  window in days). In claims files they are optional 5th and 6th columns
+  (header `url,marker,note,absent,ref_confirmed,ref_window_days`); 2- to
+  4-column files work unchanged. `--ref-*` cannot be combined with `--claims`.
+- The freshness judgment happens BEFORE any fetch. If a review window is set
+  and the reference was never confirmed, or its age exceeds the window, the
+  check is NOT run: no request is made, stdout is a JSON object with
+  `"checked": false`, `"verdict": "REFERENCE STALE"` and a `"reason"` naming
+  why, and the exit code is 5. REFERENCE STALE is a fourth state, upstream of
+  PASS / FAIL / ERROR; it is never reported as any of them, and a skipped
+  check can never be logged or read as a pass.
+- With `--ref-confirmed` but no window, no staleness verdict is possible; the
+  age is computed and logged only. With neither input, behavior is exactly
+  v1-v3. An unparseable or future `--ref-confirmed`, or a negative window,
+  is an input error (exit 4).
+- When reference inputs are given and the check does run, the JSON gains
+  `ref_confirmed`, `ref_window_days` and `ref_age_days` (the reference's age
+  at check time, in days, one decimal).
+- Claims mode: a stale claim prints verdict `STALE` with its reason; the
+  summary gains `, <s> stale` only when s > 0, so a summary with no stale
+  claims is byte-for-byte as before. Exit precedence: 4 if any ERROR, else
+  5 if any STALE, else 2 if any FAIL, else 0.
+
+### E. Reference-age logging
+
+- `trial-log.csv` gains three final columns: `ref_confirmed`,
+  `ref_window_days`, `ref_age_days` (all blank when no reference inputs were
+  given). A pre-v4 header (v2 or v3) is upgraded in place; old rows simply
+  lack the new columns.
+- A week of excerpt calls shows which pages drift; the reference ages show
+  which of the caller's own yardsticks are quietly expiring while the pages
+  stay still.
