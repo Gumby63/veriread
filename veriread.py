@@ -551,7 +551,7 @@ def extract_pdf(body):
     raise FetchError("no PDF extractor available (need pypdf or pdftotext on PATH)")
 
 
-def run(url, marker, window, ignore_case):
+def run(url, marker, window, ignore_case, absent=None):
     deadline = time.monotonic() + TOTAL_TIMEOUT
     final_url, status, body, ctype = fetch(url, deadline)
     fetched_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -569,14 +569,23 @@ def run(url, marker, window, ignore_case):
     nm = normalize(marker)
     if not nm:
         raise FetchError("empty marker")
-    hay, needle = (text.lower(), nm.lower()) if ignore_case else (text, nm)
-    off = hay.find(needle)
+    def find(m):
+        hay, needle = (text.lower(), m.lower()) if ignore_case else (text, m)
+        return hay.find(needle)
+
+    def around(off, m):
+        return text[max(0, off - window):min(len(text), off + len(m) + window)]
+
+    off = find(nm)
+    na = normalize(absent) if absent is not None else None
+    aoff = find(na) if na is not None else None  # evaluated only here, i.e. after a successful read
     if off < 0:
-        return 2, {"found": False, "url": final_url, "full_text_chars": len(text)}
-    start = max(0, off - window)
-    end = min(len(text), off + len(nm) + window)
-    excerpt = text[start:end]
-    return 0, {
+        out = {"found": False, "url": final_url, "full_text_chars": len(text)}
+        if na is not None:
+            out.update({"fail_reason": "marker_absent", "absent_marker": absent, "absent_found": aoff >= 0})
+        return 2, out
+    excerpt = around(off, nm)
+    out = {
         "url": final_url,
         "marker": marker,
         "found": True,
@@ -589,14 +598,26 @@ def run(url, marker, window, ignore_case):
         "http_status": status,
         "fetched_at": fetched_at,
     }
+    if na is None:
+        return 0, out
+    out["absent_marker"] = absent
+    out["absent_found"] = aoff >= 0
+    if aoff >= 0:
+        out["fail_reason"] = "absent_marker_present"
+        out["absent_offset"] = aoff
+        out["absent_excerpt"] = around(aoff, na)
+        return 2, out
+    return 0, out
 
 
-def check(url, marker, window, ignore_case):
+def check(url, marker, window, ignore_case, absent=None):
     """Returns (exit_code, output_dict_or_None, error_text)."""
     try:
         if window < 0:
             raise FetchError("--window must be >= 0")
-        code, out = run(url, marker, window, ignore_case)
+        if absent is not None and not normalize(absent):
+            raise FetchError("empty absent marker")
+        code, out = run(url, marker, window, ignore_case, absent)
         return code, out, ""
     except Refused as e:
         return 3, None, "refused: %s" % e
@@ -608,7 +629,8 @@ def check(url, marker, window, ignore_case):
 
 # ---------------------------------------------------------------- logging
 LOG_COLUMNS = ["timestamp", "label", "url", "marker", "exit_code",
-               "full_text_est_tokens", "excerpt_est_tokens"]
+               "full_text_est_tokens", "excerpt_est_tokens", "absent_marker"]
+OLD_LOG_HEADER = ",".join(LOG_COLUMNS[:-1])
 
 
 def log_path():
@@ -616,7 +638,7 @@ def log_path():
                                                            "trial-log.csv")
 
 
-def log_row(label, url, marker, code, out):
+def log_row(label, url, marker, code, out, absent=None):
     """Append one CSV line. Failures go to stderr only; never affect exit code or stdout."""
     try:
         ft = out.get("full_text_est_tokens", "") if out else ""
@@ -624,11 +646,18 @@ def log_row(label, url, marker, code, out):
         ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         path = log_path()
         new = not os.path.exists(path) or os.path.getsize(path) == 0
+        if not new:  # upgrade a pre-v3 header in place; old rows simply lack the new final column
+            with open(path, newline="", encoding="utf-8") as f:
+                lines = f.read().split("\n", 1)
+            if lines[0].rstrip("\r") == OLD_LOG_HEADER:
+                rest = lines[1] if len(lines) > 1 else ""
+                with open(path, "w", newline="", encoding="utf-8") as f:
+                    f.write(",".join(LOG_COLUMNS) + "\r\n" + rest)
         with open(path, "a", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             if new:
                 w.writerow(LOG_COLUMNS)
-            w.writerow([ts, label, url, marker, code, ft, et])
+            w.writerow([ts, label, url, marker, code, ft, et, absent if absent is not None else ""])
     except Exception as e:
         print("warning: trial-log write failed: %s" % e, file=sys.stderr)
 
@@ -648,11 +677,12 @@ def run_claims(path, window, ignore_case, label):
         url = r[0].strip()
         marker = r[1] if len(r) > 1 else ""
         note = r[2].strip() if len(r) > 2 else ""
+        absent = r[3] if len(r) > 3 and r[3].strip() else None
         if len(r) < 2 or not marker.strip():
             code, out, err = 4, None, "error: claim row needs url and marker"
         else:
-            code, out, err = check(url, marker, window, ignore_case)
-        log_row(label, url, marker, code, out)
+            code, out, err = check(url, marker, window, ignore_case, absent)
+        log_row(label, url, marker, code, out, absent)
         if code == 0:
             verdict = "PASS"
             p += 1
@@ -662,7 +692,11 @@ def run_claims(path, window, ignore_case, label):
         else:  # 3 or 4: could not read it, never reported as FAIL
             verdict = "ERROR"
             e += 1
-        extra = note + ((" [%s]" % err) if verdict == "ERROR" else "")
+        extra = note
+        if verdict == "ERROR":
+            extra += " [%s]" % err
+        elif verdict == "FAIL":
+            extra += " " + ((out or {}).get("fail_reason") or "marker_absent")
         print("%-5s  %s  %s  %s" % (verdict, url, marker, extra.strip()))
     n = p + f + e
     print("CLAIMS: %d pass, %d fail, %d error of %d" % (p, f, e, n))
@@ -677,6 +711,8 @@ def main(argv=None):
     ap.add_argument("--ignore-case", action="store_true")
     ap.add_argument("--label", default=None)
     ap.add_argument("--claims", metavar="CLAIMS_CSV")
+    ap.add_argument("--absent", default=None, metavar="MARKER",
+                    help="second marker that must NOT be on the page")
     a = ap.parse_args(argv)
     label = a.label or os.environ.get("VERIREAD_LABEL") or "manual"
     try:
@@ -684,13 +720,13 @@ def main(argv=None):
     except Exception:
         pass
     if a.claims:
-        if a.url or a.marker:
-            ap.error("--claims cannot be combined with <url> <marker>")
+        if a.url or a.marker or a.absent is not None:
+            ap.error("--claims cannot be combined with <url> <marker> or --absent (use the absent column)")
         return run_claims(a.claims, a.window, a.ignore_case, label)
     if a.url is None or a.marker is None:
         ap.error("url and marker are required (or use --claims)")
-    code, out, err = check(a.url, a.marker, a.window, a.ignore_case)
-    log_row(label, a.url, a.marker, code, out)
+    code, out, err = check(a.url, a.marker, a.window, a.ignore_case, a.absent)
+    log_row(label, a.url, a.marker, code, out, a.absent)
     if err:
         print(err, file=sys.stderr)
         return code

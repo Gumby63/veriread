@@ -57,4 +57,15 @@ python veriread.py --claims claims.csv [--label text]
 ### Self-logging
 Every invocation (each claim, in claims mode) appends one CSV line to `trial-log.csv` beside the script (override with `VERIREAD_LOG`): `timestamp, label, url, marker, exit_code, full_text_est_tokens, excerpt_est_tokens` (token fields blank unless found). A header row is written when the file is created. Label comes from `--label`, else `VERIREAD_LABEL`, else `manual`. A failed log write only warns on stderr; exit code and stdout are unaffected.
 
+`python bench.py --v3` runs the absent-marker cases and appends them too.
+
 `python bench.py --v2` runs v2 cases 9-12 and appends to `BENCHMARK.md` (plain `python bench.py` rewrites the v1 section only).
+
+### Absent markers (v3)
+
+```
+python veriread.py <url> <marker> --absent <other marker>
+```
+Passes (exit 0) only if `marker` is on the page and `--absent` is not. If both are found, exit 2 with `fail_reason: "absent_marker_present"`, `absent_found: true`, `absent_offset`, and `absent_excerpt`; `excerpt` stays the context of the present marker. With `--absent`, the JSON always has `absent_marker` and `absent_found`. Refusals (3) and fetch errors (4) win: the absent marker is never evaluated on a failed read.
+
+In claims files, an optional 4th column `absent` (header `url,marker,note,absent`) does the same; 2- and 3-column files work as before. A FAIL line ends with `marker_absent` or `absent_marker_present`. `trial-log.csv` gains a final `absent_marker` column (blank when unused).

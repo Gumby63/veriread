@@ -161,8 +161,120 @@ def main_v2():
     print("\n".join(L))
 
 
+EX = "https://example.com/"
+# The spec named "More information" as the absent-fail marker, but example.com no longer contains it
+# (the page was reworded; verified against the raw HTML). "documentation examples" is on the live page.
+HIT = "documentation examples"
+V2_KEYS = {"url", "marker", "found", "content_type", "excerpt", "marker_offset", "full_text_chars",
+           "full_text_est_tokens", "excerpt_est_tokens", "http_status", "fetched_at"}
+
+
+def main_v3():
+    """Appends v3 (absent-marker) results to BENCHMARK.md."""
+    import csv
+    log = os.path.join(HERE, "trial-log.csv")
+    before = len(open(log, encoding="utf-8").read().splitlines()) if os.path.exists(log) else 0
+    os.environ.pop("VERIREAD_LOG", None)
+    env = {"VERIREAD_LABEL": "bench-v3"}
+    rows, failed = [], []
+
+    def record(n, name, ok, expect, got, note=""):
+        rows.append((n, name, ok, expect, got, note))
+        if not ok:
+            failed.append((n, name, expect, got, note))
+
+    def single(args):
+        p, w = _run(args, env)
+        try:
+            d = json.loads(p.stdout) if p.stdout.strip() else None
+        except ValueError:
+            d = None
+        return p, d, w
+
+    p, d, w = single([EX, "Example Domain", "--absent", "Nonexistent Gazette"])
+    ok = p.returncode == 0 and d and d.get("found") is True and d.get("absent_found") is False \
+        and d.get("absent_marker") == "Nonexistent Gazette" and "fail_reason" not in d
+    record(1, "single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`)", ok,
+           "exit 0, absent_found false", "exit %d, absent_found %s" % (p.returncode, d and d.get("absent_found")))
+
+    p, d, w = single([EX, "Example Domain", "--absent", HIT])
+    ok = p.returncode == 2 and d and d.get("fail_reason") == "absent_marker_present" and d.get("absent_found") is True \
+        and isinstance(d.get("absent_offset"), int) and HIT in d.get("absent_excerpt", "") \
+        and d.get("found") is True and "Example Domain" in d.get("excerpt", "")
+    record(2, "single absent-fail (absent `%s`, substituted for the spec's `More information`, see note)" % HIT + "", ok,
+           "exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept",
+           "exit %d, fail_reason %s, absent_offset %s" % (p.returncode, d and d.get("fail_reason"),
+                                                          d and d.get("absent_offset")))
+
+    p, d, w = single([EX, "Example Domain", "--absent", "More information"])
+    ok = p.returncode == 0 and d and d.get("absent_found") is False
+    record("2b", "spec's original absent marker `More information` (no longer on live example.com)", ok,
+           "exit 0, absent_found false (tool agrees with the page)",
+           "exit %d, absent_found %s" % (p.returncode, d and d.get("absent_found")))
+
+    cpath = os.path.join(HERE, "bench-claims-v3.csv")
+    with open(cpath, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([
+            ("url", "marker", "note", "absent"),
+            (EX, "Example Domain", "absent-pass row", "Nonexistent Gazette"),
+            (EX, "Example Domain", "absent-fail row", HIT),
+            ("https://nonexistent.invalid/", "anything", "error row", "Nonexistent Gazette")])
+    p, w = _run(["--claims", cpath], env)
+    lines = p.stdout.strip().splitlines()
+    summary = lines[-1] if lines else ""
+    ok = (p.returncode == 4 and summary == "CLAIMS: 1 pass, 1 fail, 1 error of 3"
+          and lines[0].startswith("PASS") and lines[1].startswith("FAIL") and "absent_marker_present" in lines[1]
+          and lines[2].startswith("ERROR"))
+    record(3, "claims file with absent column (pass / absent-fail / error)", ok,
+           "CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4", "%s, exit %d" % (summary, p.returncode))
+    claims_out = lines
+
+    p, d, w = single([EX, "Example Domain"])
+    ok = p.returncode == 0 and d and set(d) == V2_KEYS
+    p2, d2, _ = single([EX, "ZZZMARKERTHATISNOTONTHEPAGE"])
+    ok2 = p2.returncode == 2 and d2 and set(d2) == {"found", "url", "full_text_chars"}
+    pc, wc = _run(["--claims", os.path.join(HERE, "bench-claims.csv")], env)
+    cl = pc.stdout.strip().splitlines()
+    ok3 = pc.returncode == 4 and cl and cl[-1] == "CLAIMS: 2 pass, 1 fail, 1 error of 4"
+    record(4, "no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged)",
+           bool(ok and ok2 and ok3), "exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4",
+           "%s; %s; %s" % ("ok" if ok else "BAD", "ok" if ok2 else "BAD", cl[-1] if cl else "?"))
+
+    p, d, w = single(["https://nonexistent.invalid/", "x", "--absent", "y"])
+    p3, d3, _ = single(["http://127.0.0.1/", "x", "--absent", "y"])
+    ok = p.returncode == 4 and d is None and p3.returncode == 3 and d3 is None
+    record(5, "failed reads never evaluate absent (error exit 4, refused exit 3, no JSON)", ok,
+           "exit 4 and exit 3, no stdout", "exit %d and exit %d" % (p.returncode, p3.returncode))
+
+    new = open(log, encoding="utf-8").read().splitlines()[before:] if os.path.exists(log) else []
+    new = [x for x in new if not x.startswith("timestamp,")]
+    ok = len(new) >= 8 and any(x.endswith(",Nonexistent Gazette") for x in new) and any(x.endswith("," + HIT) for x in new)
+    record(6, "self-log carries absent_marker as final column", ok,
+           ">=8 new lines, absent marker in last column", "%d new lines" % len(new))
+
+    L = ["", "---", "", "## v3 results (absent markers)", "",
+         "Run: %s UTC, Python %s" % (datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M"),
+                                     sys.version.split()[0]), "",
+         "| # | Case | Pass | Expected | Got |", "|---|------|------|----------|-----|"]
+    for n, name, ok, expect, got, note in rows:
+        L.append("| %s | %s | %s | %s | %s |" % (n, name, "yes" if ok else "**NO**", expect.replace("|", "/"),
+                                                 str(got).replace("|", "/")))
+    L += ["", "Case 3 claims output (verbatim):", "", "```"] + claims_out + ["```", "",
+          "Case 6, new trial-log.csv lines:", "", "```"] + new + ["```", "", "### v3 summary", "",
+          "Cases meeting expected outcome: %d/%d." % (len(rows) - len(failed), len(rows))]
+    if failed:
+        L += ["", "### v3 failed cases", ""]
+        for n, name, expect, got, note in failed:
+            L.append("- Case %d (%s): expected %s, got %s." % (n, name, expect, got))
+    with open(os.path.join(HERE, "BENCHMARK.md"), "a", encoding="utf-8") as f:
+        f.write("\n".join(L) + "\n")
+    print("\n".join(L))
+
+
 def main():
-    if "--v2" in sys.argv:
+    if "--v3" in sys.argv:
+        main_v3()
+    elif "--v2" in sys.argv:
         main_v2()
     else:
         main_v1()

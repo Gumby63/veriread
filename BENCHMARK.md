@@ -1,17 +1,17 @@
 # veriread benchmark
 
-Run: 2026-12-27 10:38 UTC, Python 3.14.10
+Run: 2026-12-27 10:43 UTC, Python 3.14.10
 
 | # | URL | Marker | Outcome | Expected | Pass | Wall (s) | Full-text est. tokens | Excerpt est. tokens | Note |
 |---|-----|--------|---------|----------|------|----------|-----------------------|---------------------|------|
-| 1 | https://palmbayer.com/news/this-week-in-palm-bay-episode-38/ | `Port Malabar` | found | found | yes | 0.36 | 3104 | 103 |  |
-| 2 | https://en.wikipedia.org/wiki/Text-based_web_browser | `Lynx` | found | found | yes | 0.47 | 1066 | 201 |  |
-| 3 | https://www.palmbayfl.gov/ | `Palm Bay` | found | found | yes | 0.55 | 1235 | 104 |  |
-| 4 | https://www.flsenate.gov/Laws/Statutes/2026/166.241 | `salary` | found | found | yes | 0.28 | 3540 | 202 |  |
-| 5 | https://en.wikipedia.org/wiki/Text-based_web_browser | `ZZZMARKERTHATISNOTONTHEPAGE` | not-found | not-found | yes | 1.03 | - | - |  |
-| 6 | http://127.0.0.1/ | `x` | refused | refused | yes | 0.10 | - | - | refused: literal address 127.0.0.1 is loopback/private/link-local/multicast/reserved |
-| 7 | http://169.254.169.254/latest/meta-data/ | `x` | refused | refused | yes | 0.11 | - | - | refused: literal address 169.254.169.254 is loopback/private/link-local/multicast/reserved |
-| 8 | https://nonexistent.invalid/ | `x` | error | error | yes | 0.19 | - | - | error: DNS resolution failed for nonexistent.invalid: [Errno 11001] getaddrinfo failed |
+| 1 | https://palmbayer.com/news/this-week-in-palm-bay-episode-38/ | `Port Malabar` | found | found | yes | 0.40 | 3104 | 103 |  |
+| 2 | https://en.wikipedia.org/wiki/Text-based_web_browser | `Lynx` | found | found | yes | 0.54 | 1066 | 201 |  |
+| 3 | https://www.palmbayfl.gov/ | `Palm Bay` | found | found | yes | 0.51 | 1235 | 104 |  |
+| 4 | https://www.flsenate.gov/Laws/Statutes/2026/166.241 | `salary` | found | found | yes | 0.34 | 3540 | 202 |  |
+| 5 | https://en.wikipedia.org/wiki/Text-based_web_browser | `ZZZMARKERTHATISNOTONTHEPAGE` | not-found | not-found | yes | 0.39 | - | - |  |
+| 6 | http://127.0.0.1/ | `x` | refused | refused | yes | 0.12 | - | - | refused: literal address 127.0.0.1 is loopback/private/link-local/multicast/reserved |
+| 7 | http://169.254.169.254/latest/meta-data/ | `x` | refused | refused | yes | 0.12 | - | - | refused: literal address 169.254.169.254 is loopback/private/link-local/multicast/reserved |
+| 8 | https://nonexistent.invalid/ | `x` | error | error | yes | 0.16 | - | - | error: DNS resolution failed for nonexistent.invalid: [Errno 11001] getaddrinfo failed |
 
 ## Summary
 
@@ -25,22 +25,22 @@ Successful reads: 4. Total full-text est. tokens: 8945 vs total excerpt est. tok
 
 The v2 section was re-run after the PDF floor fix (PDF floor lowered from 100 chars to 1 non-whitespace char; HTML keeps 100). The earlier v2 run, which recorded cases 9 and 10 as failed on the old floor, was replaced.
 
-Run: 2026-12-27 10:38 UTC, Python 3.14.10
+Run: 2026-12-27 10:43 UTC, Python 3.14.10
 
 PDF extractors on this machine: pypdf=yes, pdftotext=C:\Program Files\Git\ucrt64\bin\pdftotext.EXE.
 
 | # | Case | Outcome | Expected | Pass | Wall (s) | Full-text est. tokens | Excerpt est. tokens | Note |
 |---|------|---------|----------|------|----------|-----------------------|---------------------|------|
-| 9 | PDF positive, `Dummy PDF` | found | found | yes | 0.35 | 4 | 4 | content_type=pdf |
-| 10 | PDF negative, `ZZZMARKERTHATISNOTONTHEPAGE` | not-found | not-found | yes | 0.33 | - | - |  |
-| 11 | Claims mode (4 claims) | exit 4 | exit 4 | yes | 0.78 | - | - | CLAIMS: 2 pass, 1 fail, 1 error of 4 |
+| 9 | PDF positive, `Dummy PDF` | found | found | yes | 0.38 | 4 | 4 | content_type=pdf |
+| 10 | PDF negative, `ZZZMARKERTHATISNOTONTHEPAGE` | not-found | not-found | yes | 0.37 | - | - |  |
+| 11 | Claims mode (4 claims) | exit 4 | exit 4 | yes | 0.90 | - | - | CLAIMS: 2 pass, 1 fail, 1 error of 4 |
 
 Case 11 claims output (verbatim):
 
 ```
 PASS   https://palmbayer.com/news/this-week-in-palm-bay-episode-38/  Port Malabar  E38 article
 PASS   https://www.flsenate.gov/Laws/Statutes/2026/166.241  salary  statute page
-FAIL   https://en.wikipedia.org/wiki/Text-based_web_browser  ZZZMARKERTHATISNOTONTHEPAGE  absent marker
+FAIL   https://en.wikipedia.org/wiki/Text-based_web_browser  ZZZMARKERTHATISNOTONTHEPAGE  absent marker marker_absent
 ERROR  https://nonexistent.invalid/  anything  unreachable [error: DNS resolution failed for nonexistent.invalid: [Errno 11001] getaddrinfo failed]
 CLAIMS: 2 pass, 1 fail, 1 error of 4
 ```
@@ -48,12 +48,12 @@ CLAIMS: 2 pass, 1 fail, 1 error of 4
 Case 12, self-logging: 6 new lines in trial-log.csv written by the tool (expected 6): pass
 
 ```
-2026-12-27T10:38:56Z,bench-v2,https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf,Dummy PDF,0,4,4
-2026-12-27T10:38:56Z,bench-v2,https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf,ZZZMARKERTHATISNOTONTHEPAGE,2,,
-2026-12-27T10:38:56Z,bench-v2,https://palmbayer.com/news/this-week-in-palm-bay-episode-38/,Port Malabar,0,3104,103
-2026-12-27T10:38:56Z,bench-v2,https://www.flsenate.gov/Laws/Statutes/2026/166.241,salary,0,3540,202
-2026-12-27T10:38:57Z,bench-v2,https://en.wikipedia.org/wiki/Text-based_web_browser,ZZZMARKERTHATISNOTONTHEPAGE,2,,
-2026-12-27T10:38:57Z,bench-v2,https://nonexistent.invalid/,anything,4,,
+2026-12-27T10:43:56Z,bench-v2,https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf,Dummy PDF,0,4,4,
+2026-12-27T10:43:56Z,bench-v2,https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:43:57Z,bench-v2,https://palmbayer.com/news/this-week-in-palm-bay-episode-38/,Port Malabar,0,3104,103,
+2026-12-27T10:43:57Z,bench-v2,https://www.flsenate.gov/Laws/Statutes/2026/166.241,salary,0,3540,202,
+2026-12-27T10:43:57Z,bench-v2,https://en.wikipedia.org/wiki/Text-based_web_browser,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:43:57Z,bench-v2,https://nonexistent.invalid/,anything,4,,,
 ```
 
 ### v2 summary
@@ -127,3 +127,253 @@ The v1 table above was last re-run on a Windows machine with no proxy env vars a
 4. Other checks: `http://localtest.me/` (resolves to ::1) refused, exit 3; `http://en.wikipedia.org/...` redirected to https and read, so redirect hops work. Local proxy that cuts the stream: no cut -> exit 0 (1 connection); first connection cut -> exit 0 after retry (2 connections); every connection cut -> exit 4 with both truncation diagnostics.
 
 **Not verified:** the VM failure itself. This machine never reproduced the truncation, so only main's run on the VM can confirm the fix. Note that `bench.py` v1 mode rewrites this file; earlier notes were re-appended after the re-run.
+
+---
+
+## v3 results (absent markers)
+
+Run: 2026-12-27 10:44 UTC, Python 3.14.10
+
+| # | Case | Pass | Expected | Got |
+|---|------|------|----------|-----|
+| 1 | single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`) | yes | exit 0, absent_found false | exit 0, absent_found False |
+| 2 | single absent-fail (absent `documentation examples`, substituted for the spec's `More information`, see note) | yes | exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept | exit 2, fail_reason absent_marker_present, absent_offset 41 |
+| 2b | spec's original absent marker `More information` (no longer on live example.com) | yes | exit 0, absent_found false (tool agrees with the page) | exit 0, absent_found False |
+| 3 | claims file with absent column (pass / absent-fail / error) | yes | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 |
+| 4 | no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged) | yes | exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4 | ok; ok; CLAIMS: 2 pass, 1 fail, 1 error of 4 |
+| 5 | failed reads never evaluate absent (error exit 4, refused exit 3, no JSON) | yes | exit 4 and exit 3, no stdout | exit 4 and exit 3 |
+| 6 | self-log carries absent_marker as final column | yes | >=8 new lines, absent marker in last column | 14 new lines |
+
+Case 3 claims output (verbatim):
+
+```
+PASS   https://example.com/  Example Domain  absent-pass row
+FAIL   https://example.com/  Example Domain  absent-fail row absent_marker_present
+ERROR  https://nonexistent.invalid/  anything  error row [error: DNS resolution failed for nonexistent.invalid: [Errno 11001] getaddrinfo failed]
+CLAIMS: 1 pass, 1 fail, 1 error of 3
+```
+
+Case 6, new trial-log.csv lines:
+
+```
+2026-12-27T10:44:24Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:44:24Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:44:24Z,bench-v3,https://example.com/,Example Domain,0,43,43,More information
+2026-12-27T10:44:25Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:44:25Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:44:25Z,bench-v3,https://nonexistent.invalid/,anything,4,,,Nonexistent Gazette
+2026-12-27T10:44:25Z,bench-v3,https://example.com/,Example Domain,0,43,43,
+2026-12-27T10:44:25Z,bench-v3,https://example.com/,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:44:26Z,bench-v3,https://palmbayer.com/news/this-week-in-palm-bay-episode-38/,Port Malabar,0,3104,103,
+2026-12-27T10:44:26Z,bench-v3,https://www.flsenate.gov/Laws/Statutes/2026/166.241,salary,0,3540,202,
+2026-12-27T10:44:26Z,bench-v3,https://en.wikipedia.org/wiki/Text-based_web_browser,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:44:26Z,bench-v3,https://nonexistent.invalid/,anything,4,,,
+2026-12-27T10:44:26Z,bench-v3,https://nonexistent.invalid/,x,4,,,y
+2026-12-27T10:44:26Z,bench-v3,http://127.0.0.1/,x,3,,,y
+```
+
+### v3 summary
+
+Cases meeting expected outcome: 7/7.
+
+---
+
+## v3 note: absent-marker checks (2026-12-27)
+
+**Built (veriread.py; pagewatch.py unchanged):** `--absent MARKER` in single mode; optional 4th `absent` column in claims files; `absent_marker` as the new final column of `trial-log.csv` (a pre-v3 header is upgraded in place, old rows stay as they were). Rules are in SPEC.md "v3 additions". Without `--absent`, JSON output and claims behavior are unchanged, except that a claims FAIL line now ends with a reason token (`marker_absent` or `absent_marker_present`).
+
+**Deviation from the requested bench cases, stated plainly:** the request named `More information` as the absent marker for the absent-fail case on example.com. The live page no longer contains it (example.com now reads "This domain is for use in documentation examples without needing permission..."; I checked the raw HTML). With that marker veriread correctly returns exit 0, so cases 2 and 3 as literally specified cannot fail. I used `documentation examples`, which is on the live page, for the absent-fail case and the absent-fail claims row. Case 2b keeps the original marker and records that the tool agrees with the page (exit 0, absent_found false). If you want a different absent-fail marker, change `HIT` in bench.py.
+
+**Results:** `bench.py` 8/8, `bench.py --v2` 4/4, `bench.py --v3` 7/7 (cases 1, 2, 2b, 3, 4, 5, 6; v3 table above). Case 4 shows the no-absent JSON key sets are identical to v2 and the old 3-column claims file still gives `CLAIMS: 2 pass, 1 fail, 1 error of 4`. Case 5 shows a failed read (exit 4) or refusal (exit 3) with `--absent` prints no JSON, so the absent marker is never evaluated. Plain `bench.py` rewrites this file; earlier sections and notes were restored after it.
+
+---
+
+## v3 results (absent markers)
+
+Run: 2026-12-27 10:44 UTC, Python 3.12.3
+
+| # | Case | Pass | Expected | Got |
+|---|------|------|----------|-----|
+| 1 | single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`) | yes | exit 0, absent_found false | exit 0, absent_found False |
+| 2 | single absent-fail (absent `documentation examples`, substituted for the spec's `More information`, see note) | yes | exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept | exit 2, fail_reason absent_marker_present, absent_offset 41 |
+| 2b | spec's original absent marker `More information` (no longer on live example.com) | yes | exit 0, absent_found false (tool agrees with the page) | exit 0, absent_found False |
+| 3 | claims file with absent column (pass / absent-fail / error) | yes | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 |
+| 4 | no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged) | **NO** | exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4 | ok; ok; ? |
+| 5 | failed reads never evaluate absent (error exit 4, refused exit 3, no JSON) | yes | exit 4 and exit 3, no stdout | exit 4 and exit 3 |
+| 6 | self-log carries absent_marker as final column | yes | >=8 new lines, absent marker in last column | 10 new lines |
+
+Case 3 claims output (verbatim):
+
+```
+PASS   https://example.com/  Example Domain  absent-pass row
+FAIL   https://example.com/  Example Domain  absent-fail row absent_marker_present
+ERROR  https://nonexistent.invalid/  anything  error row [error: request failed: HTTPSConnectionPool(host='nonexistent.invalid', port=443): Max retries exceeded with url: / (Caused by ProxyError('Unable to connect to proxy', RemoteDisconnected('Remote end closed connection without response')))]
+CLAIMS: 1 pass, 1 fail, 1 error of 3
+```
+
+Case 6, new trial-log.csv lines:
+
+```
+2026-12-27T10:44:44Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:44:45Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:44:46Z,bench-v3,https://example.com/,Example Domain,0,43,43,More information
+2026-12-27T10:44:46Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:44:47Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:44:48Z,bench-v3,https://nonexistent.invalid/,anything,4,,,Nonexistent Gazette
+2026-12-27T10:44:49Z,bench-v3,https://example.com/,Example Domain,0,43,43,
+2026-12-27T10:44:50Z,bench-v3,https://example.com/,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:44:51Z,bench-v3,https://nonexistent.invalid/,x,4,,,y
+2026-12-27T10:44:51Z,bench-v3,http://127.0.0.1/,x,3,,,y
+```
+
+### v3 summary
+
+Cases meeting expected outcome: 6/7.
+
+### v3 failed cases
+
+- Case 4 (no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged)): expected exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4, got ok; ok; ?.
+
+---
+
+## v3 results (absent markers)
+
+Run: 2026-12-27 10:45 UTC, Python 3.12.3
+
+| # | Case | Pass | Expected | Got |
+|---|------|------|----------|-----|
+| 1 | single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`) | yes | exit 0, absent_found false | exit 0, absent_found False |
+| 2 | single absent-fail (absent `documentation examples`, substituted for the spec's `More information`, see note) | yes | exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept | exit 2, fail_reason absent_marker_present, absent_offset 41 |
+| 2b | spec's original absent marker `More information` (no longer on live example.com) | yes | exit 0, absent_found false (tool agrees with the page) | exit 0, absent_found False |
+| 3 | claims file with absent column (pass / absent-fail / error) | yes | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 |
+| 4 | no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged) | **NO** | exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4 | ok; ok; ? |
+| 5 | failed reads never evaluate absent (error exit 4, refused exit 3, no JSON) | yes | exit 4 and exit 3, no stdout | exit 4 and exit 3 |
+| 6 | self-log carries absent_marker as final column | yes | >=8 new lines, absent marker in last column | 10 new lines |
+
+Case 3 claims output (verbatim):
+
+```
+PASS   https://example.com/  Example Domain  absent-pass row
+FAIL   https://example.com/  Example Domain  absent-fail row absent_marker_present
+ERROR  https://nonexistent.invalid/  anything  error row [error: request failed: HTTPSConnectionPool(host='nonexistent.invalid', port=443): Max retries exceeded with url: / (Caused by ProxyError('Unable to connect to proxy', RemoteDisconnected('Remote end closed connection without response')))]
+CLAIMS: 1 pass, 1 fail, 1 error of 3
+```
+
+Case 6, new trial-log.csv lines:
+
+```
+2026-12-27T10:45:00Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:01Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:02Z,bench-v3,https://example.com/,Example Domain,0,43,43,More information
+2026-12-27T10:45:03Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:04Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:05Z,bench-v3,https://nonexistent.invalid/,anything,4,,,Nonexistent Gazette
+2026-12-27T10:45:06Z,bench-v3,https://example.com/,Example Domain,0,43,43,
+2026-12-27T10:45:07Z,bench-v3,https://example.com/,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:45:08Z,bench-v3,https://nonexistent.invalid/,x,4,,,y
+2026-12-27T10:45:08Z,bench-v3,http://127.0.0.1/,x,3,,,y
+```
+
+### v3 summary
+
+Cases meeting expected outcome: 6/7.
+
+### v3 failed cases
+
+- Case 4 (no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged)): expected exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4, got ok; ok; ?.
+
+---
+
+## v3 results (absent markers)
+
+Run: 2026-12-27 10:45 UTC, Python 3.12.3
+
+| # | Case | Pass | Expected | Got |
+|---|------|------|----------|-----|
+| 1 | single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`) | yes | exit 0, absent_found false | exit 0, absent_found False |
+| 2 | single absent-fail (absent `documentation examples`, substituted for the spec's `More information`, see note) | yes | exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept | exit 2, fail_reason absent_marker_present, absent_offset 41 |
+| 2b | spec's original absent marker `More information` (no longer on live example.com) | yes | exit 0, absent_found false (tool agrees with the page) | exit 0, absent_found False |
+| 3 | claims file with absent column (pass / absent-fail / error) | yes | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 |
+| 4 | no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged) | yes | exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4 | ok; ok; CLAIMS: 2 pass, 1 fail, 1 error of 4 |
+| 5 | failed reads never evaluate absent (error exit 4, refused exit 3, no JSON) | yes | exit 4 and exit 3, no stdout | exit 4 and exit 3 |
+| 6 | self-log carries absent_marker as final column | yes | >=8 new lines, absent marker in last column | 14 new lines |
+
+Case 3 claims output (verbatim):
+
+```
+PASS   https://example.com/  Example Domain  absent-pass row
+FAIL   https://example.com/  Example Domain  absent-fail row absent_marker_present
+ERROR  https://nonexistent.invalid/  anything  error row [error: request failed: HTTPSConnectionPool(host='nonexistent.invalid', port=443): Max retries exceeded with url: / (Caused by ProxyError('Unable to connect to proxy', RemoteDisconnected('Remote end closed connection without response')))]
+CLAIMS: 1 pass, 1 fail, 1 error of 3
+```
+
+Case 6, new trial-log.csv lines:
+
+```
+2026-12-27T10:45:29Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:30Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:32Z,bench-v3,https://example.com/,Example Domain,0,43,43,More information
+2026-12-27T10:45:33Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:34Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:34Z,bench-v3,https://nonexistent.invalid/,anything,4,,,Nonexistent Gazette
+2026-12-27T10:45:35Z,bench-v3,https://example.com/,Example Domain,0,43,43,
+2026-12-27T10:45:36Z,bench-v3,https://example.com/,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:45:38Z,bench-v3,https://palmbayer.com/news/this-week-in-palm-bay-episode-38/,Port Malabar,0,3104,103,
+2026-12-27T10:45:39Z,bench-v3,https://www.flsenate.gov/Laws/Statutes/2026/166.241,salary,0,3540,202,
+2026-12-27T10:45:41Z,bench-v3,https://en.wikipedia.org/wiki/Text-based_web_browser,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:45:41Z,bench-v3,https://nonexistent.invalid/,anything,4,,,
+2026-12-27T10:45:42Z,bench-v3,https://nonexistent.invalid/,x,4,,,y
+2026-12-27T10:45:42Z,bench-v3,http://127.0.0.1/,x,3,,,y
+```
+
+### v3 summary
+
+Cases meeting expected outcome: 7/7.
+
+---
+
+## v3 results (absent markers)
+
+Run: 2026-12-27 10:45 UTC, Python 3.12.3
+
+| # | Case | Pass | Expected | Got |
+|---|------|------|----------|-----|
+| 1 | single absent-pass (example.com, present `Example Domain`, absent `Nonexistent Gazette`) | yes | exit 0, absent_found false | exit 0, absent_found False |
+| 2 | single absent-fail (absent `documentation examples`, substituted for the spec's `More information`, see note) | yes | exit 2, fail_reason absent_marker_present, absent_offset, absent_excerpt, present excerpt kept | exit 2, fail_reason absent_marker_present, absent_offset 41 |
+| 2b | spec's original absent marker `More information` (no longer on live example.com) | yes | exit 0, absent_found false (tool agrees with the page) | exit 0, absent_found False |
+| 3 | claims file with absent column (pass / absent-fail / error) | yes | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 | CLAIMS: 1 pass, 1 fail, 1 error of 3, exit 4 |
+| 4 | no-absent regression (JSON key sets identical to v2; old 3-column claims file unchanged) | yes | exit 0 with v2 keys; exit 2 with 3 keys; v2 claims 2/1/1 exit 4 | ok; ok; CLAIMS: 2 pass, 1 fail, 1 error of 4 |
+| 5 | failed reads never evaluate absent (error exit 4, refused exit 3, no JSON) | yes | exit 4 and exit 3, no stdout | exit 4 and exit 3 |
+| 6 | self-log carries absent_marker as final column | yes | >=8 new lines, absent marker in last column | 14 new lines |
+
+Case 3 claims output (verbatim):
+
+```
+PASS   https://example.com/  Example Domain  absent-pass row
+FAIL   https://example.com/  Example Domain  absent-fail row absent_marker_present
+ERROR  https://nonexistent.invalid/  anything  error row [error: request failed: HTTPSConnectionPool(host='nonexistent.invalid', port=443): Max retries exceeded with url: / (Caused by ProxyError('Unable to connect to proxy', RemoteDisconnected('Remote end closed connection without response')))]
+CLAIMS: 1 pass, 1 fail, 1 error of 3
+```
+
+Case 6, new trial-log.csv lines:
+
+```
+2026-12-27T10:45:46Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:47Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:48Z,bench-v3,https://example.com/,Example Domain,0,43,43,More information
+2026-12-27T10:45:49Z,bench-v3,https://example.com/,Example Domain,0,43,43,Nonexistent Gazette
+2026-12-27T10:45:49Z,bench-v3,https://example.com/,Example Domain,2,43,43,documentation examples
+2026-12-27T10:45:50Z,bench-v3,https://nonexistent.invalid/,anything,4,,,Nonexistent Gazette
+2026-12-27T10:45:51Z,bench-v3,https://example.com/,Example Domain,0,43,43,
+2026-12-27T10:45:52Z,bench-v3,https://example.com/,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:45:53Z,bench-v3,https://palmbayer.com/news/this-week-in-palm-bay-episode-38/,Port Malabar,0,3104,103,
+2026-12-27T10:45:54Z,bench-v3,https://www.flsenate.gov/Laws/Statutes/2026/166.241,salary,0,3540,202,
+2026-12-27T10:45:55Z,bench-v3,https://en.wikipedia.org/wiki/Text-based_web_browser,ZZZMARKERTHATISNOTONTHEPAGE,2,,,
+2026-12-27T10:45:56Z,bench-v3,https://nonexistent.invalid/,anything,4,,,
+2026-12-27T10:45:56Z,bench-v3,https://nonexistent.invalid/,x,4,,,y
+2026-12-27T10:45:57Z,bench-v3,http://127.0.0.1/,x,3,,,y
+```
+
+### v3 summary
+
+Cases meeting expected outcome: 7/7.

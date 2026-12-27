@@ -155,3 +155,31 @@ python veriread.py --claims <claims.csv> [--label <text>]
 - Python 3, Windows-compatible (this is built and tested on Windows).
 - Do not embellish the benchmark. A case that fails is reported as failed.
 - If a dependency is missing, use the fallback; do not stop to ask.
+
+## v3 additions: absent-marker checks (approved by main)
+
+- Single mode: new optional flag `--absent MARKER`. After a successful fetch and
+  extract, both markers are searched with the same normalization and
+  `--ignore-case` handling.
+- Verdicts: present found AND absent not found: exit 0 as before. Present not
+  found: exit 2 as before. Present found AND absent found: exit 2, JSON gains
+  `fail_reason: "absent_marker_present"`, `absent_found: true`, `absent_offset`
+  and `absent_excerpt` (same window rule around the absent marker); `excerpt`
+  stays the present marker's context.
+- When `--absent` is given the JSON always includes `absent_marker` and
+  `absent_found` (when the present marker is missing it also carries
+  `fail_reason: "marker_absent"`, and never an excerpt). Without `--absent`
+  the output is byte-for-byte as in v1/v2.
+- Refusal (exit 3) and fetch errors (exit 4) take precedence exactly as before:
+  the absent marker is never evaluated on a failed read, and an ERROR is never
+  reported as a fail. An empty `--absent` is an input error (exit 4).
+- Self-log: `absent_marker` is a new final column of `trial-log.csv` (header
+  gains it; a pre-v3 header is upgraded in place; old rows simply lack it).
+- Claims mode: optional 4th column `absent` (header, when present, is
+  `url,marker,note,absent`; 2- and 3-column files work unchanged). A claim
+  PASSes only when present is found AND (no absent given OR absent not found).
+  FAIL lines end with a reason token: `marker_absent` or
+  `absent_marker_present`. Summary counts and exit precedence unchanged
+  (4 if any ERROR, else 2 if any FAIL, else 0). `--absent` cannot be combined
+  with `--claims`.
+- Bench: `bench.py --v3`.
