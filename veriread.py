@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import gzip
 import html.parser
 import http.client
@@ -39,6 +40,10 @@ class Refused(Exception):
 
 class FetchError(Exception):
     pass
+
+
+class Truncated(FetchError):
+    """Stream ended before the framing said it should (honest exit-4 error)."""
 
 
 # ---------------------------------------------------------------- safety wall
@@ -129,23 +134,49 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _read_capped(resp, deadline):
+def _read_capped(resp, deadline, sock=None):
+    """Read the whole body per its framing; a short body is an error, never silently accepted.
+    Errors carry diagnostics (framing, encoding, bytes, elapsed) so a truncation can be pinned down."""
+    try:
+        expected = int(resp.getheader("Content-Length")) if resp.getheader("Content-Length") else None
+    except (TypeError, ValueError):
+        expected = None
+    t0 = time.monotonic()
+    if getattr(resp, "chunked", False):
+        framing = "chunked"
+    elif expected is not None:
+        framing = "content-length=%d" % expected
+    else:
+        framing = "close-delimited"
+    enc = resp.getheader("Content-Encoding") or "none"
+
+    def diag(n, why):
+        return "%s (framing=%s, content-encoding=%s, got %d bytes in %.1fs)" % (
+            why, framing, enc, n, time.monotonic() - t0)
+
     chunks, total = [], 0
     while True:
         _remaining(deadline)
+        if sock is not None:
+            sock.settimeout(_remaining(deadline))
         try:
             c = resp.read(65536)
         except http.client.IncompleteRead as e:
-            chunks.append(e.partial)
-            break
+            raise Truncated("response truncated: " + diag(total + len(e.partial), "connection ended early"))
+        except socket.timeout:
+            raise FetchError("read timed out: " + diag(total, "no data before timeout"))
+        except ssl.SSLError as e:
+            raise Truncated("response truncated: " + diag(total, "TLS error mid-body: %s" % e))
         except (OSError, http.client.HTTPException) as e:
-            raise FetchError("read failed: %s" % e)
+            raise FetchError("read failed: " + diag(total, "%s: %s" % (type(e).__name__, e)))
         if not c:
             break
         chunks.append(c)
         total += len(c)
         if total > MAX_BYTES:
             raise FetchError("response larger than %d bytes" % MAX_BYTES)
+    if expected is not None and total != expected:
+        raise Truncated("response truncated: " + diag(total, "short body, expected %d" % expected))
     return b"".join(chunks)
 
 
@@ -171,7 +202,7 @@ def fetch_via_proxy(url, proxy, deadline):
     req = urllib.request.Request(url, method="GET", headers={
         "User-Agent": USER_AGENT,
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
-        "Accept-Encoding": "gzip, deflate"})
+        "Accept-Encoding": "identity"})
     try:
         resp = opener.open(req, timeout=_remaining(deadline))
     except urllib.error.HTTPError as e:
@@ -189,6 +220,116 @@ def fetch_via_proxy(url, proxy, deadline):
         return ("ok", resp.status, body, resp.headers.get("Content-Type") or "")
     finally:
         resp.close()
+
+
+# ---------------------------------------------------------------- requests/urllib3 transport (primary)
+try:
+    import requests as _requests
+    import urllib3 as _urllib3
+    import urllib3.util.connection as _u3conn
+except ImportError:  # fall back to the stdlib transports below
+    _requests = _urllib3 = _u3conn = None
+
+_pin = threading.local()
+_pin_installed = False
+
+
+def _install_pin():
+    """Make urllib3 connect to the already-vetted IPs for hosts in _pin.map (no second DNS lookup).
+    TLS/SNI still use the hostname; only the TCP connect target changes."""
+    global _pin_installed
+    if _pin_installed:
+        return
+    orig = _u3conn.create_connection
+
+    def pinned(address, *a, **k):
+        pins = getattr(_pin, "map", None)
+        host, port = address[0], address[1]
+        if pins and host.lower() in pins:
+            last = None
+            for _fam, ip in pins[host.lower()]:
+                try:
+                    return orig((ip.split("%")[0], port), *a, **k)
+                except OSError as e:
+                    last = e
+            raise last
+        return orig(address, *a, **k)
+
+    _u3conn.create_connection = pinned
+    _pin_installed = True
+
+
+def use_requests():
+    return _requests is not None and os.environ.get("VERIREAD_TRANSPORT", "").lower() != "urllib"
+
+
+class _RawBody(object):
+    """Adapts a urllib3 response to what _read_capped expects. Reads via raw.stream(), which uses
+    urllib3's own chunked parser (the transport that completes where http.client's was cut)."""
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.chunked = bool(getattr(raw, "chunked", False))
+        self._it = raw.stream(65536, decode_content=False)
+
+    def getheader(self, name, default=None):
+        return self.raw.headers.get(name, default)
+
+    def read(self, n=None):
+        try:
+            return next(self._it, b"")
+        except _urllib3.exceptions.ReadTimeoutError as e:
+            raise socket.timeout(str(e))
+        except _urllib3.exceptions.SSLError as e:
+            raise ssl.SSLError(str(e))
+        except _urllib3.exceptions.ProtocolError as e:
+            raise http.client.IncompleteRead(b"")  # connection ended/garbled before framing completed
+        except _urllib3.exceptions.HTTPError as e:
+            raise OSError(str(e))
+
+
+def _verify_arg():
+    for k in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+        if os.environ.get(k):
+            return os.environ[k]
+    return True
+
+
+def fetch_via_requests(url, proxy, host, infos, deadline):
+    """One hop via requests/urllib3. Redirects disabled (caller re-checks every hop). Fresh Session,
+    trust_env off: no cookies, no netrc/Authorization. Returns ('redirect', loc) or ('ok', status, body, ctype)."""
+    _install_pin()
+    sess = _requests.Session()
+    sess.trust_env = False
+    sess.headers.clear()
+    sess.headers.update({"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
+    _pin.map = {host.lower(): infos} if infos else None
+    resp = None
+    try:
+        try:
+            resp = sess.get(url, allow_redirects=False, stream=True, timeout=_remaining(deadline),
+                            proxies={"http": proxy, "https": proxy} if proxy else {},
+                            verify=_verify_arg())
+        except _requests.exceptions.RequestException as e:
+            raise FetchError("request failed: %s" % e)
+        finally:
+            _pin.map = None
+        status = resp.status_code
+        if status in (301, 302, 303, 307, 308):
+            loc = resp.headers.get("Location")
+            if not loc:
+                raise FetchError("redirect without Location (HTTP %d)" % status)
+            return ("redirect", loc)
+        if status >= 400:
+            raise FetchError("HTTP %d from %s" % (status, url))
+        rb = _RawBody(resp.raw)
+        body = _read_capped(rb, deadline)
+        body = _decode_content(body, resp.headers.get("Content-Encoding"))
+        return ("ok", status, body, resp.headers.get("Content-Type") or "")
+    finally:
+        if resp is not None:
+            resp.close()
+        sess.close()
 
 
 def fetch(url, deadline):
@@ -210,9 +351,34 @@ def fetch(url, deadline):
         if lit is not None and not _addr_ok(lit):
             raise Refused("literal address %s is loopback/private/link-local/multicast/reserved" % host)
         proxy = proxy_for(p.scheme, host)
+        if use_requests():
+            infos = None if proxy else resolve_checked(host, port, deadline)
+            try:
+                r = fetch_via_requests(url, proxy, host, infos, deadline)
+            except Truncated as first:
+                if not proxy:
+                    raise
+                # proxy path: one fresh-connection retry (idempotent GET); then report both honestly
+                try:
+                    r = fetch_via_requests(url, proxy, host, infos, deadline)
+                except Truncated as second:
+                    raise Truncated("%s; retry on a fresh connection also failed: %s" % (first, second))
+            if r[0] == "redirect":
+                if hop == MAX_REDIRECTS:
+                    raise FetchError("too many redirects (> %d)" % MAX_REDIRECTS)
+                url = urllib.parse.urljoin(url, r[1])
+                continue
+            return url, r[1], r[2], r[3]
         if proxy:
             # Proxy resolves hostnames remotely; local pre-resolution is skipped (literal IPs checked above).
-            r = fetch_via_proxy(url, proxy, deadline)
+            try:
+                r = fetch_via_proxy(url, proxy, deadline)
+            except Truncated as first:
+                # one fresh-connection retry (idempotent GET); if it truncates again, say so honestly
+                try:
+                    r = fetch_via_proxy(url, proxy, deadline)
+                except Truncated as second:
+                    raise Truncated("%s; retry on a fresh connection also failed: %s" % (first, second))
             if r[0] == "redirect":
                 if hop == MAX_REDIRECTS:
                     raise FetchError("too many redirects (> %d)" % MAX_REDIRECTS)
@@ -230,7 +396,7 @@ def fetch(url, deadline):
                 hosthdr += ":%d" % p.port
             req = ("GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\n"
                    "Accept: text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5\r\n"
-                   "Accept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n"
+                   "Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
                    % (path, hosthdr, USER_AGENT))
             sock.settimeout(_remaining(deadline))
             sock.sendall(req.encode("ascii", "ignore"))
@@ -247,35 +413,8 @@ def fetch(url, deadline):
                 continue
             if status >= 400:
                 raise FetchError("HTTP %d from %s" % (status, url))
-            chunks, total = [], 0
-            while True:
-                sock.settimeout(_remaining(deadline))
-                try:
-                    c = resp.read(65536)
-                except (OSError, http.client.HTTPException) as e:
-                    if isinstance(e, http.client.IncompleteRead):
-                        c = b""
-                        chunks.append(e.partial)
-                        break
-                    raise FetchError("read failed: %s" % e)
-                if not c:
-                    break
-                chunks.append(c)
-                total += len(c)
-                if total > MAX_BYTES:
-                    raise FetchError("response larger than %d bytes" % MAX_BYTES)
-            body = b"".join(chunks)
-            enc = (resp.getheader("Content-Encoding") or "").lower()
-            try:
-                if enc == "gzip":
-                    body = gzip.decompress(body)
-                elif enc == "deflate":
-                    try:
-                        body = zlib.decompress(body)
-                    except zlib.error:
-                        body = zlib.decompress(body, -15)
-            except (OSError, zlib.error, EOFError) as e:
-                raise FetchError("content decoding failed: %s" % e)
+            body = _read_capped(resp, deadline, sock)
+            body = _decode_content(body, resp.getheader("Content-Encoding"))
             return url, status, body, resp.getheader("Content-Type") or ""
         except (OSError, http.client.HTTPException) as e:
             raise FetchError("request failed: %s" % e)
